@@ -77,6 +77,9 @@ body {
 .toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
 .brand b { font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
 .chip { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#basemapBtn { margin-left: auto; padding: 8px 11px; }
+#basemapBtn svg { width: 20px; height: 20px; }
+#basemapBtn + #filterBtn { margin-left: 0; }
 .toggle {
   margin-left: auto; cursor: pointer;
   display: flex; align-items: center; gap: 10px;
@@ -214,6 +217,9 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     <b id="regionName">Altınşehir</b><span class="chip" id="dataChip">Örnek veri</span>
     <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
   </button>
+  <button class="toggle glass" id="basemapBtn" aria-label="Harita türü" title="Harita türü: Standart / Detaylı / Uydu">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg>
+  </button>
   <button class="toggle glass" id="filterBtn" aria-haspopup="true" aria-expanded="false" aria-controls="types">
     <span class="sw2" id="filterSw"></span><span id="filterTxt">Hepsi</span>
     <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
@@ -346,24 +352,51 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   var wakeLock = null;
 
   // ---------- map ----------
+  // ---------- map types ----------
+  // Standart: OpenStreetMap vector map (styled like iOS). Detaylı: Esri street map, often more up to date
+  // in newly built areas. Uydu: Esri satellite imagery with road and place names on top.
+  var ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  function rasterStyle(list) {
+    var st = { version: 8, sources: {}, layers: [] };
+    list.forEach(function (name, i) {
+      st.sources["s" + i] = { type: "raster", tileSize: 256, maxzoom: 19, attribution: "Tiles &copy; Esri",
+        tiles: [ESRI + name + "/MapServer/tile/{z}/{y}/{x}"] };
+      st.layers.push({ id: "l" + i, type: "raster", source: "s" + i });
+    });
+    return st;
+  }
+  var BASEMAPS = {
+    std:    { name: "Standart", style: "https://tiles.openfreemap.org/styles/liberty" },
+    street: { name: "Detaylı",  style: rasterStyle(["World_Street_Map"]) },
+    sat:    { name: "Uydu",     style: rasterStyle(["World_Imagery", "Reference/World_Transportation", "Reference/World_Boundaries_and_Places"]) }
+  };
+  var BASEMAP_ORDER = ["std", "street", "sat"];
+  var basemap = BASEMAPS[store("basemap")] ? store("basemap") : "std";
+
   var map = new maplibregl.Map({
     container: "map",
-    style: "https://tiles.openfreemap.org/styles/liberty",
+    style: BASEMAPS[basemap].style,
     center: ll(FALLBACK), zoom: MODES[mode].zoom,
     attributionControl: { compact: true }
   });
   var styleReady = false;
-  map.on("style.load", function () { styleReady = true; applyAppleLook(); });
+  map.on("style.load", function () {
+    styleReady = true;
+    if (basemap === "std" && !map.__fallback) applyAppleLook();
+    if (demoOn) drawRouteLine();          // a new map type removes the demo route line; draw it again
+  });
+  function setBasemap(key) {
+    if (!BASEMAPS[key]) return;
+    basemap = key; store("basemap", key);
+    map.__fallback = false; styleReady = false;
+    map.setStyle(BASEMAPS[key].style, { diff: false });
+    toast("Harita: " + BASEMAPS[key].name);
+  }
   map.on("error", function (ev) {
     // If the vector style cannot load, fall back to a plain street map
-    if (!styleReady && !map.__fallback) {
+    if (!styleReady && !map.__fallback && basemap === "std") {
       map.__fallback = true;
-      map.setStyle({
-        version: 8,
-        sources: { esri: { type: "raster", tileSize: 256, attribution: "Tiles &copy; Esri",
-          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"] } },
-        layers: [{ id: "esri", type: "raster", source: "esri" }]
-      });
+      map.setStyle(BASEMAPS.street.style, { diff: false });
     }
   });
   map.on("dragstart", function (e) { if (e.originalEvent) follow = false; });
@@ -372,8 +405,25 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   map.on("moveend", function () { render(); });
 
   function setPaint(id, prop, val) { try { map.setPaintProperty(id, prop, val); } catch (e) {} }
+  function setLayout(id, prop, val) { try { map.setLayoutProperty(id, prop, val); } catch (e) {} }
+  // Street names: show them from a wider zoom, larger and darker, so a listing's street can be checked
+  // without zooming all the way in. Road number shields are left as they are.
+  function clearerStreetNames(layers) {
+    layers.forEach(function (ly) {
+      if (ly.type !== "symbol" || ly["source-layer"] !== "transportation_name") return;
+      if (ly.layout && ly.layout["icon-image"]) return;          // road number shields
+      try { map.setLayerZoomRange(ly.id, Math.min(ly.minzoom || 14, 13), 24); } catch (e) {}
+      setLayout(ly.id, "text-size", ["interpolate", ["linear"], ["zoom"], 13, 11, 15, 12.5, 17, 14, 19, 16]);
+      setLayout(ly.id, "symbol-spacing", 180);
+      setPaint(ly.id, "text-color", "#2c2c2e");
+      setPaint(ly.id, "text-halo-color", "#ffffff");
+      setPaint(ly.id, "text-halo-width", 1.8);
+      setPaint(ly.id, "text-opacity", 1);
+    });
+  }
   function applyAppleLook() {
     var layers = (map.getStyle().layers || []);
+    clearerStreetNames(layers);
     layers.forEach(function (ly) {
       var id = ly.id, t = ly.type, isCase = /casing|outline/.test(id);
       if (t === "background") setPaint(id, "background-color", APPLE.land);
@@ -1092,6 +1142,10 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     else try { speechSynthesis.cancel(); } catch (e) {}
   }
 
+  document.getElementById("basemapBtn").addEventListener("click", function () {
+    var i = BASEMAP_ORDER.indexOf(basemap);
+    setBasemap(BASEMAP_ORDER[(i + 1) % BASEMAP_ORDER.length]);
+  });
   filterBtn.addEventListener("click", function (e) { e.stopPropagation(); showRegions(false); showTypes(typeMenu.hidden); });
   typeMenu.addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
