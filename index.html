@@ -465,6 +465,25 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   // The sheet must be shared as "Anyone with the link: Viewer".
   var SHEET_ID = "1ku8BTzbDzP4vE2MRLbjA7woLpHmcdNdgEuOn5gCe-Nc";
   var SHEET_CSV = "https://docs.google.com/spreadsheets/d/" + SHEET_ID + "/gviz/tq?tqx=out:csv&headers=1";
+  // Listings can live in several tabs ("İlanlar", "İlanlar - Antalya", …). The list of tabs comes from the
+  // sheet's web app (?sekmeler=1), so a new city tab is picked up without changing this page.
+  var SHEET_APP = "https://script.google.com/macros/s/AKfycbzpekDa57ejBcM4plcOV8bnTpCtsNAWJrogD0hKm3APohEhWtOBTNQXLgTlKFHQeDgRcA/exec";
+  var FALLBACK_TABS = ["", "İlanlar - Antalya"];   // used only if the web app cannot be reached ("" = first tab)
+  function tabNames() {
+    return fetch(SHEET_APP + "?sekmeler=1&t=" + Date.now()).then(function (r) { return r.json(); })
+      .then(function (j) { return j && j.sekmeler && j.sekmeler.length ? j.sekmeler : FALLBACK_TABS; })
+      .catch(function () { return FALLBACK_TABS; });
+  }
+  function tabCsv(name) {
+    var url = SHEET_CSV + (name ? "&sheet=" + encodeURIComponent(name) : "") + "&t=" + Date.now();
+    return fetch(url, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("http " + r.status);
+      return r.text();
+    }).then(function (text) {
+      if (/^\s*</.test(text)) throw new Error("not shared");   // got a sign-in page instead of CSV
+      return text;
+    });
+  }
   var lastLoad = 0;
 
   function parseCSV(text) {
@@ -498,7 +517,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     return m ? [num(m[1]), num(m[2])] : null;
   }
 
-  function rowsToListings(rows) {
+  function rowsToListings(rows, tabNo) {
     if (!rows.length) return { list: [], noLoc: 0 };
     var h = rows[0].map(function (x) { return String(x).trim().toLocaleLowerCase("tr"); });
     function c(start) { for (var i = 0; i < h.length; i++) if (h[i].indexOf(start) === 0) return i; return -1; }
@@ -514,7 +533,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
       if (!isFinite(f)) return;
       var tip = v(r, "tip"), link = v(r, "link"), konum = v(r, "konum"), mahalle = v(r, "mahalle");
       var item = {
-        id: "satir-" + (i + 2),
+        id: "satir-" + (tabNo || 0) + "-" + (i + 2),
         tur: /sat/i.test(tip) ? "Satılık" : "Kiralık",
         tip: tip,
         fiyat: f,
@@ -617,12 +636,23 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
 
   function loadData(quiet) {
     lastLoad = Date.now();
-    return fetch(SHEET_CSV + "&t=" + Date.now(), { cache: "no-store" }).then(function (r) {
-      if (!r.ok) throw new Error("http " + r.status);
-      return r.text();
-    }).then(function (text) {
-      if (/^\s*</.test(text)) throw new Error("not shared");   // got a sign-in page instead of CSV
-      var res = rowsToListings(parseCSV(text));
+    return tabNames().then(function (names) {
+      // Read every tab; a tab that fails is skipped, but if all fail the sheet is not reachable
+      return Promise.all(names.map(function (n) { return tabCsv(n).catch(function () { return null; }); }));
+    }).then(function (texts) {
+      if (!texts.some(function (t) { return t !== null; })) throw new Error("not shared");
+      var res = { list: [], noLoc: 0 }, seen = {};
+      texts.forEach(function (text, ti) {
+        if (text === null) return;
+        var part = rowsToListings(parseCSV(text), ti);
+        res.noLoc += part.noLoc;
+        part.list.forEach(function (l) {
+          var key = l.link || l.id;          // the same listing in two tabs is shown once
+          if (seen[key]) return;
+          seen[key] = true;
+          res.list.push(l);
+        });
+      });
       var ready = res.list.filter(function (l) { return isFinite(l.lat); });
       var pending = res.list.filter(function (l) { return !isFinite(l.lat); });
       if (!res.list.length) {
