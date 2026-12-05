@@ -231,9 +231,6 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3 3 10.5l7.5 2.2L13 21z"/></svg>
     </button>
     <button class="btn" id="demo" aria-pressed="false">Demo</button>
-    <button class="btn icon" id="more" aria-expanded="false" aria-controls="extra" aria-label="Diğer ayarlar" title="Diğer ayarlar">
-      <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
-    </button>
   </div>
   <div class="row" id="extra" hidden>
     <select class="voice" id="voice" aria-label="Konuşan ses" hidden></select>
@@ -241,7 +238,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   </div>
 </div>
 
-<div class="start" id="start">
+<div class="start" id="start" hidden>
   <div class="card">
     <h1>İlan Radarı</h1>
     <p>Etrafındaki ilanlar haritada etiketlerle (mavi kiralık, kırmızı satılık) görünür. Bir ilana yaklaşınca telefon sesli söyler.</p>
@@ -265,6 +262,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   "use strict";
 
   if (typeof maplibregl === "undefined") {
+    document.getElementById("start").hidden = false;
     var e0 = document.getElementById("startErr");
     e0.textContent = "Harita yüklenemedi. İnternet bağlantını kontrol edip sayfayı yenile.";
     e0.hidden = false;
@@ -352,7 +350,9 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     }
   });
   map.on("dragstart", function (e) { if (e.originalEvent) follow = false; });
-  map.on("moveend", function () { if (!me) render(); });
+  // Re-draw whenever the map moves, so listings in the area being looked at appear
+  // even when it is far from where the phone is.
+  map.on("moveend", function () { render(); });
 
   function setPaint(id, prop, val) { try { map.setPaintProperty(id, prop, val); } catch (e) {} }
   function applyAppleLook() {
@@ -634,14 +634,25 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   }
   function clearMarkers() { Object.keys(markers).forEach(function (id) { markers[id].remove(); }); markers = {}; }
 
+  var VIEW_MIN_ZOOM = 11;     // below this zoom, only listings near me are drawn (too many tags otherwise)
+  var MAX_TAGS = 400;
   function render() {
     var c = me || [map.getCenter().lat, map.getCenter().lng];
-    var shown = 0, keep = {};
+    var shown = 0, onScreen = 0, keep = {};
+    var bounds = null;
+    try { if (map.getZoom() >= VIEW_MIN_ZOOM) bounds = map.getBounds(); } catch (e) { bounds = null; }
     if (listingsOn) {
       listings.forEach(function (l) {
+        if (!isFinite(l.lat) || !isFinite(l.lon)) return;
         var d = dist(c, [l.lat, l.lon]);
-        if (d > SHOW_RADIUS) return;
-        shown++; keep[l.id] = true;
+        var near = d <= SHOW_RADIUS;
+        var visible = bounds ? bounds.contains([l.lon, l.lat]) : false;
+        // Draw a listing if it is near me OR inside the part of the map on screen
+        if (!near && !visible) return;
+        if (Object.keys(keep).length >= MAX_TAGS) return;
+        if (near) shown++;
+        if (visible) onScreen++;
+        keep[l.id] = true;
         var mk = markers[l.id];
         if (!mk) {
           // The map positions the outer element; the visible tag lives inside it.
@@ -665,6 +676,8 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
 
     var st = document.getElementById("status");
     if (!listingsOn) st.innerHTML = "İlanlar gizli. Açmak için sağ üstteki düğmeye bas.";
+    else if (me && !shown && onScreen) st.innerHTML = "Ekranda <b>" + onScreen + "</b> ilan · yakınında ilan yok";
+    else if (me && !shown && listings.length && !sampleData) st.innerHTML = "Yakınında ilan yok · haritayı ilanların olduğu yere kaydır ya da sol üstten bölge seç";
     else st.innerHTML = "Yakında <b>" + shown + "</b> ilan · uyarı mesafesi <b>" + MODES[mode].alert + " m</b>" +
       (demoOn ? " · <b>demo</b> çalışıyor" : "") + (me ? "" : " · konum bekleniyor");
   }
@@ -908,8 +921,11 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     meMarker.setDraggable(on);
     if (!on) { hideRouteLine(); render(); return; }
 
+    // If the map was moved away from me (region picked or map dragged), tour the area being
+    // looked at, so a test drive can be done in another city; otherwise tour around me.
+    var viewing = !follow ? [map.getCenter().lat, map.getCenter().lng] : null;
     follow = true; announced = {};
-    var center = sampleCenter || me || FALLBACK;
+    var center = viewing || sampleCenter || me || FALLBACK;
     function go() {
       demoS = 0;
       placeSamplesOnRoute();
@@ -1028,24 +1044,24 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
 
   document.getElementById("recenter").addEventListener("click", function () { follow = true; moveCamera(true); });
   document.getElementById("demo").addEventListener("click", function () { setDemo(!demoOn); });
-  document.getElementById("more").addEventListener("click", function () {
-    var extra = document.getElementById("extra"), btn = document.getElementById("more");
-    extra.hidden = !extra.hidden;
-    btn.setAttribute("aria-expanded", extra.hidden ? "false" : "true");
-    btn.setAttribute("aria-pressed", extra.hidden ? "false" : "true");
-    moveCamera(false);
-  });
   window.addEventListener("resize", function () { moveCamera(false); });
   document.getElementById("reseed").addEventListener("click", function () {
     var c = me || [map.getCenter().lat, map.getCenter().lng];
     seedAt(c); toast("Örnek ilanlar bulunduğun yere taşındı.");
   });
-  document.getElementById("go").addEventListener("click", function () {
-    document.getElementById("start").hidden = true;
-    setSound(true);
+  // Start immediately (no welcome card). Phones only allow speech and keeping the
+  // screen on after a first touch, so those are switched on at the first tap.
+  function unlockOnFirstTouch() {
+    document.removeEventListener("pointerdown", unlockOnFirstTouch, true);
+    try { var u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
     keepAwake();
-    startGps();
-  });
+  }
+  document.addEventListener("pointerdown", unlockOnFirstTouch, true);
+  soundOn = true;
+  document.getElementById("sound").setAttribute("aria-pressed", "true");
+  document.getElementById("sound").title = "Sesli uyarı açık";
+  keepAwake();
+  startGps();
 
   // ---------- boot ----------
   setMode(mode);
