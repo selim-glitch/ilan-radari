@@ -68,6 +68,13 @@ body {
 .regions button small { font-size: 12px; color: var(--muted); font-weight: 400; }
 .regions button[aria-checked="true"] { background: var(--fill); font-weight: 600; }
 .regions button[aria-checked="true"]::after { content: "✓"; color: var(--me); font-weight: 700; }
+.types { left: auto; right: max(12px, env(safe-area-inset-right, 0px)); min-width: 170px; }
+.types button { justify-content: flex-start; }
+.types button[aria-checked="true"]::after { margin-left: auto; }
+.sw2 { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; background: linear-gradient(90deg, var(--rent) 50%, var(--sale) 50%); }
+.sw2.rent { background: var(--rent); } .sw2.sale { background: var(--sale); }
+.toggle .chev { width: 12px; height: 12px; color: var(--muted); transition: transform .2s; }
+.toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
 .brand b { font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
 .chip { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toggle {
@@ -207,7 +214,15 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     <b id="regionName">Altınşehir</b><span class="chip" id="dataChip">Örnek veri</span>
     <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
   </button>
-  <button class="toggle glass" id="toggle" aria-pressed="true"><span id="toggleTxt">İlanlar</span><span class="sw"></span></button>
+  <button class="toggle glass" id="filterBtn" aria-haspopup="true" aria-expanded="false" aria-controls="types">
+    <span class="sw2" id="filterSw"></span><span id="filterTxt">Hepsi</span>
+    <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
+  </button>
+</div>
+<div class="regions types glass" id="types" role="menu" hidden>
+  <button role="menuitemradio" data-filter="all" aria-checked="true"><span class="sw2"></span>Hepsi</button>
+  <button role="menuitemradio" data-filter="sale" aria-checked="false"><span class="sw2 sale"></span>Satılık</button>
+  <button role="menuitemradio" data-filter="rent" aria-checked="false"><span class="sw2 rent"></span>Kiralık</button>
 </div>
 <div class="regions glass" id="regions" role="menu" hidden>
   <button role="menuitemradio" data-region="altinsehir" aria-checked="true">Altınşehir <small>Ümraniye, İstanbul</small></button>
@@ -321,9 +336,11 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
 
   // ---------- state ----------
   var mode = store("mode") === "car" ? "car" : "walk";
-  var listingsOn = store("on") !== "0";
+  var filter = /^(all|sale|rent)$/.test(store("filter") || "") ? store("filter") : "all";
+  function passes(l) { return filter === "all" || (filter === "rent") === isRent(l); }
   var soundOn = false, follow = true, demoOn = false, demoTimer = null, demoAngle = 0;
   var me = null, lastPos = null, heading = null;
+  var manualPos = false, gpsFix = null;   // position placed by hand (GPS ignored) / last real GPS reading
   var listings = [], sampleData = true, sampleCenter = null;
   var announced = {}, markers = {};
   var wakeLock = null;
@@ -641,9 +658,10 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     var shown = 0, onScreen = 0, keep = {};
     var bounds = null;
     try { if (map.getZoom() >= VIEW_MIN_ZOOM) bounds = map.getBounds(); } catch (e) { bounds = null; }
-    if (listingsOn) {
+    {
       listings.forEach(function (l) {
         if (!isFinite(l.lat) || !isFinite(l.lon)) return;
+        if (!passes(l)) return;
         var d = dist(c, [l.lat, l.lon]);
         var near = d <= SHOW_RADIUS;
         var visible = bounds ? bounds.contains([l.lon, l.lat]) : false;
@@ -675,8 +693,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     Object.keys(markers).forEach(function (id) { if (!keep[id]) { markers[id].remove(); delete markers[id]; } });
 
     var st = document.getElementById("status");
-    if (!listingsOn) st.innerHTML = "İlanlar gizli. Açmak için sağ üstteki düğmeye bas.";
-    else if (me && !shown && onScreen) st.innerHTML = "Ekranda <b>" + onScreen + "</b> ilan · yakınında ilan yok";
+    if (me && !shown && onScreen) st.innerHTML = "Ekranda <b>" + onScreen + "</b> ilan · yakınında ilan yok";
     else if (me && !shown && listings.length && !sampleData) st.innerHTML = "Yakınında ilan yok · haritayı ilanların olduğu yere kaydır ya da sol üstten bölge seç";
     else st.innerHTML = "Yakında <b>" + shown + "</b> ilan · uyarı mesafesi <b>" + MODES[mode].alert + " m</b>" +
       (demoOn ? " · <b>demo</b> çalışıyor" : "") + (me ? "" : " · konum bekleniyor");
@@ -747,9 +764,10 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   }
   // A listing is read out once it is beside you (or very close), one at a time.
   function checkNearby() {
-    if (!me || !listingsOn) return;
+    if (!me) return;
     var limit = MODES[mode].alert, best = null, bestD = Infinity;
     listings.forEach(function (l) {
+      if (!passes(l)) return;
       var d = dist(me, [l.lat, l.lon]);
       if (announced[l.id] && d > limit * 3) delete announced[l.id];
       if (announced[l.id] || d > limit) return;
@@ -808,8 +826,9 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   function startGps() {
     if (!("geolocation" in navigator)) { gpsFailed("Bu tarayıcı konum vermiyor."); return; }
     navigator.geolocation.watchPosition(function (pos) {
-      if (demoOn) return;
       var c = pos.coords;
+      gpsFix = [c.latitude, c.longitude, c.heading, c.speed];
+      if (demoOn || manualPos) return;
       onPosition(c.latitude, c.longitude, c.heading, c.speed);
     }, function (err) {
       gpsFailed(err.code === 1 ? "Konum izni verilmedi. Ayarlar > Gizlilik > Konum Servisleri > Safari'den izin verebilirsin." :
@@ -918,7 +937,6 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     b.setAttribute("aria-pressed", on ? "true" : "false");
     b.textContent = on ? "Durdur" : "Demo";
     clearInterval(demoTimer);
-    meMarker.setDraggable(on);
     if (!on) { hideRouteLine(); render(); return; }
 
     // If the map was moved away from me (region picked or map dragged), tour the area being
@@ -977,11 +995,17 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   meMarker.on("dragstart", function () { clearInterval(demoTimer); meOuter.classList.add("dragging"); });
   meMarker.on("dragend", function () {
     meOuter.classList.remove("dragging");
-    if (!demoOn) return;
     var q = meMarker.getLngLat();
-    me = [q.lat, q.lng];
-    moveDemoTo([q.lat, q.lng]);
+    if (demoOn) { me = [q.lat, q.lng]; moveDemoTo([q.lat, q.lng]); return; }
+    // Outside the demo: stay where the car was dropped, ignoring GPS until "Konumuma dön"
+    var wasManual = manualPos;
+    manualPos = true; heading = null; lastPos = null; announced = {};
+    follow = true;
+    onPosition(q.lat, q.lng, null, null);
+    if (!wasManual) toast("Konumun elle ayarlandı. Gerçek konuma dönmek için “Konumuma dön” düğmesine bas.");
   });
+  // The car / dot can always be dragged to another spot
+  meMarker.setDraggable(true);
 
   // ---------- screen stays on ----------
   function keepAwake() {
@@ -1001,10 +1025,14 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     if (me) moveCamera(true); else map.easeTo({ pitch: MODES[m].pitch, bearing: 0 });
     render();
   }
-  function setListings(on) {
-    listingsOn = on; store("on", on ? "1" : "0");
-    document.getElementById("toggle").setAttribute("aria-pressed", on ? "true" : "false");
-    document.getElementById("toggleTxt").textContent = on ? "İlanlar açık" : "İlanlar kapalı";
+  var FILTER_TXT = { all: "Hepsi", sale: "Satılık", rent: "Kiralık" };
+  var filterBtn = document.getElementById("filterBtn"), typeMenu = document.getElementById("types");
+  function showTypes(open) { typeMenu.hidden = !open; filterBtn.setAttribute("aria-expanded", open ? "true" : "false"); }
+  function setFilter(f) {
+    filter = f; store("filter", f);
+    document.getElementById("filterTxt").textContent = FILTER_TXT[f];
+    document.getElementById("filterSw").className = "sw2" + (f === "all" ? "" : " " + f);
+    typeMenu.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-checked", b.dataset.filter === f ? "true" : "false"); });
     render();
   }
   function setSound(on) {
@@ -1016,7 +1044,12 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     else try { speechSynthesis.cancel(); } catch (e) {}
   }
 
-  document.getElementById("toggle").addEventListener("click", function () { setListings(!listingsOn); });
+  filterBtn.addEventListener("click", function (e) { e.stopPropagation(); showRegions(false); showTypes(typeMenu.hidden); });
+  typeMenu.addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    setFilter(b.dataset.filter); showTypes(false);
+  });
+  document.addEventListener("click", function (e) { if (!typeMenu.hidden && !typeMenu.contains(e.target)) showTypes(false); });
   document.getElementById("mWalk").addEventListener("click", function () { setMode("walk"); });
   document.getElementById("mCar").addEventListener("click", function () { setMode("car"); });
   document.getElementById("sound").addEventListener("click", function () { setSound(!soundOn); });
@@ -1034,7 +1067,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     store("region", key);
     if (fly) { follow = false; map.flyTo({ center: ll(r.c), zoom: r.z, pitch: MODES[mode].pitch, bearing: 0 }); }
   }
-  regionBtn.addEventListener("click", function (e) { e.stopPropagation(); showRegions(regionMenu.hidden); });
+  regionBtn.addEventListener("click", function (e) { e.stopPropagation(); showTypes(false); showRegions(regionMenu.hidden); });
   regionMenu.addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
     setRegion(b.dataset.region, true); showRegions(false);
@@ -1042,7 +1075,15 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   document.addEventListener("click", function (e) { if (!regionMenu.hidden && !regionMenu.contains(e.target)) showRegions(false); });
   setRegion(store("region") || "altinsehir", false);
 
-  document.getElementById("recenter").addEventListener("click", function () { follow = true; moveCamera(true); });
+  document.getElementById("recenter").addEventListener("click", function () {
+    follow = true;
+    if (manualPos) {
+      manualPos = false; heading = null; lastPos = null; announced = {};
+      if (gpsFix && !demoOn) { onPosition(gpsFix[0], gpsFix[1], gpsFix[2], gpsFix[3]); toast("Gerçek konumuna dönüldü."); }
+      else if (!demoOn) toast("Gerçek konum bekleniyor…");
+    }
+    moveCamera(true);
+  });
   document.getElementById("demo").addEventListener("click", function () { setDemo(!demoOn); });
   window.addEventListener("resize", function () { moveCamera(false); });
   document.getElementById("reseed").addEventListener("click", function () {
@@ -1065,7 +1106,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
 
   // ---------- boot ----------
   setMode(mode);
-  setListings(listingsOn);
+  setFilter(filter);
   loadData().then(render);
 })();
 </script>
