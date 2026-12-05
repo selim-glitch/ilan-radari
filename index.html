@@ -503,7 +503,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     var h = rows[0].map(function (x) { return String(x).trim().toLocaleLowerCase("tr"); });
     function c(start) { for (var i = 0; i < h.length; i++) if (h[i].indexOf(start) === 0) return i; return -1; }
     var C = { baslik: c("ilan başlığı"), tip: c("emlak tipi"), fiyat: c("fiyat"), oda: c("oda"), m2: c("m²"),
-      mahalle: c("mahalle"), tarih: c("ilan tarihi"), link: c("ilan linki"), konum: c("konum"),
+      mahalle: c("mahalle"), tarih: c("ilan tarihi"), link: c("ilan linki"), konum: c("konum"), il: h.indexOf("il"),
       enlem: c("enlem"), boylam: c("boylam"), aktif: c("aktif") };
     function v(r, k) { return C[k] >= 0 ? String(r[C[k]] || "").trim() : ""; }
     var list = [], noLoc = 0;
@@ -532,7 +532,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
       if (isFinite(lat) && isFinite(lon)) { item.lat = lat; item.lon = lon; }
       // 3) otherwise look up the address, or the neighbourhood, on the map
       else if (konum) item.query = konum;
-      else if (mahalle) { item.query = /,/.test(mahalle) ? mahalle : mahalle + ", " + DEFAULT_REGION; item.approx = true; }
+      else if (mahalle || v(r, "il")) { item.query = placeQuery(mahalle, v(r, "il")); item.approx = true; }
       else { noLoc++; return; }
       list.push(item);
     });
@@ -542,7 +542,15 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   // ---------- finding locations from an address (OpenStreetMap Nominatim) ----------
   // Used when a row has an address or only a neighbourhood. Results are kept on the phone,
   // so each address is looked up only once.
-  var DEFAULT_REGION = "İstanbul";   // added after a neighbourhood written on its own
+  // Works for every province: the town comes from Mahalle ("Altıntaş Mahallesi, Aksu, Antalya")
+  // or from an optional "İl" column. DEFAULT_REGION is only added to a bare neighbourhood name, if set.
+  var DEFAULT_REGION = "";
+  function placeQuery(mahalle, il) {
+    var a = String(mahalle || "").trim(); il = String(il || "").trim();
+    if (il && a.toLocaleLowerCase("tr").indexOf(il.toLocaleLowerCase("tr")) < 0) a = a ? a + ", " + il : il;
+    else if (!il && a && !/,/.test(a) && DEFAULT_REGION) a += ", " + DEFAULT_REGION;
+    return a;
+  }
   var geoCache = {};
   try { geoCache = JSON.parse(store("geo") || "{}") || {}; } catch (e) { geoCache = {}; }
   function saveGeo() { try { store("geo", JSON.stringify(geoCache)); } catch (e) {} }
