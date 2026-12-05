@@ -467,7 +467,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   var SHEET_CSV = "https://docs.google.com/spreadsheets/d/" + SHEET_ID + "/gviz/tq?tqx=out:csv&headers=1";
   // Listings can live in several tabs ("İlanlar", "İlanlar - Antalya", …). The list of tabs comes from the
   // sheet's web app (?sekmeler=1), so a new city tab is picked up without changing this page.
-  var SHEET_APP = "https://script.google.com/macros/s/AKfycbzpekDa57ejBcM4plcOV8bnTpCtsNAWJrogD0hKm3APohEhWtOBTNQXLgTlKFHQeDgRcA/exec";
+  var SHEET_APP = "https://script.google.com/macros/s/AKfycbz8RoOcKFS8vaZqNRR71NeXELsah3K_qUqAxkUnLu_MTu5bODalbWSLzzKA-M1Z8X14Xw/exec";
   var FALLBACK_TABS = ["", "İlanlar - Antalya"];   // used only if the web app cannot be reached ("" = first tab)
   function tabNames() {
     return fetch(SHEET_APP + "?sekmeler=1&t=" + Date.now()).then(function (r) { return r.json(); })
