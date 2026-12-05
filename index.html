@@ -226,7 +226,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
 </div>
 <div class="regions glass" id="regions" role="menu" hidden>
   <button role="menuitemradio" data-region="altinsehir" aria-checked="true">Altınşehir <small>Ümraniye, İstanbul</small></button>
-  <button role="menuitemradio" data-region="antalya" aria-checked="false">Antalya <small>Muratpaşa</small></button>
+  <button role="menuitemradio" data-region="antalya" aria-checked="false">Antalya Altıntaş <small>Aksu</small></button>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -1074,7 +1074,7 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
   // ---------- area picker (top left) ----------
   var REGIONS = {
     altinsehir: { name: "Altınşehir", c: [41.0122, 29.1435], z: 15.2 },
-    antalya:    { name: "Antalya",    c: [36.8969, 30.7133], z: 14.2 }
+    antalya:    { name: "Antalya Altıntaş", c: [36.8850, 30.8250], z: 15.2 }   // Altıntaş Mh., Aksu (not Muratpaşa)
   };
   var regionBtn = document.getElementById("region"), regionMenu = document.getElementById("regions");
   function showRegions(open) { regionMenu.hidden = !open; regionBtn.setAttribute("aria-expanded", open ? "true" : "false"); }
@@ -1083,7 +1083,26 @@ button:focus-visible { outline: 3px solid var(--me); outline-offset: 2px; }
     document.getElementById("regionName").textContent = r.name;
     regionMenu.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-checked", b.dataset.region === key ? "true" : "false"); });
     store("region", key);
-    if (fly) { follow = false; map.flyTo({ center: ll(r.c), zoom: r.z, pitch: MODES[mode].pitch, bearing: 0 }); }
+    if (fly) placeMeAt(regionCenter(r), r.name);
+  }
+  // Centre of an area: the middle of the real listings near it (so the car lands among them),
+  // or the area's fixed point when there are none yet
+  function regionCenter(r) {
+    if (sampleData) return r.c;
+    var near = listings.filter(function (l) { return isFinite(l.lat) && dist(r.c, [l.lat, l.lon]) < 8000; });
+    if (!near.length) return r.c;
+    var la = 0, lo = 0;
+    near.forEach(function (l) { la += l.lat; lo += l.lon; });
+    return [la / near.length, lo / near.length];
+  }
+  // Move my position (dot / car) to a place, as if I had dragged it there; GPS is ignored until "Konumuma dön"
+  function placeMeAt(p, name) {
+    manualPos = true; heading = null; lastPos = null; announced = {};
+    follow = true;
+    if (demoOn) { me = p; drawMe(); moveDemoTo(p); }
+    else onPosition(p[0], p[1], null, null);
+    moveCamera(true);
+    toast("Konumun " + name + " olarak ayarlandı. Gerçek konuma dönmek için “Konumuma dön”e bas.");
   }
   regionBtn.addEventListener("click", function (e) { e.stopPropagation(); showTypes(false); showRegions(regionMenu.hidden); });
   regionMenu.addEventListener("click", function (e) {
